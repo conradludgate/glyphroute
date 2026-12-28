@@ -1,3 +1,4 @@
+use crate::diversity::Diversity;
 use image::GrayImage;
 use rand_mt::Mt;
 
@@ -87,6 +88,7 @@ struct Paper<'a> {
     brightness: Vec<f32>,
     target: Vec<f32>,
     glyphs: &'a [Glyph],
+    diversity: Diversity,
 }
 #[derive(Default, Copy, Clone)]
 struct Candidate {
@@ -112,6 +114,11 @@ impl Paper<'_> {
         // Minimise ||residual - opacity * contribution||² along this stamp.
         let opacity = (ec / cc).min(1.);
         let score = opacity * (2. * ec - opacity * cc) * glyph.norm;
+        // The penalty is at least one, so skip the lookup for losing candidates.
+        if score <= best.score {
+            return;
+        }
+        let score = score / self.diversity.penalty(k, x, y);
         // Ignore sub-roundoff improvements after a nearly exact fit.
         if score > best.score.max(1e-12) {
             *best = Candidate {
@@ -154,12 +161,19 @@ impl Paper<'_> {
     }
 }
 
-pub fn fit(image: &GrayImage, glyphs: &[Glyph], seed: u32, limit: usize) -> Vec<Mark> {
+pub fn fit(
+    image: &GrayImage,
+    glyphs: &[Glyph],
+    seed: u32,
+    limit: usize,
+    strength: f32,
+) -> Vec<Mark> {
     let mut paper = Paper {
         size: image.dimensions(),
         brightness: vec![1.; image.len()],
         target: image.iter().map(|&b| b as f32 / 255.).collect(),
         glyphs,
+        diversity: Diversity::new(image.dimensions(), glyphs.len(), strength),
     };
     let mut rng = Mt::new(seed);
     let mut marks = Vec::new();
@@ -205,6 +219,7 @@ pub fn fit(image: &GrayImage, glyphs: &[Glyph], seed: u32, limit: usize) -> Vec<
         for (i, a) in glyphs[c.k].stamp(c.x, c.y, paper.size) {
             paper.brightness[i] *= 1. - c.opacity * (a as f32 / 255.);
         }
+        paper.diversity.record(c.k, c.x, c.y);
         marks.push(Mark {
             letter: c.k,
             x: c.x,
@@ -227,7 +242,7 @@ mod tests {
         }];
         let mut img = GrayImage::from_pixel(8, 8, image::Luma([255]));
         img.put_pixel(0, 7, image::Luma([85]));
-        let result = fit(&img, &glyphs, 12, 5);
+        let result = fit(&img, &glyphs, 12, 5, 1.);
         let [m] = result.as_slice() else {
             panic!("expected a single stroke")
         };

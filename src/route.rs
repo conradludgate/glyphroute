@@ -44,6 +44,7 @@ pub fn plan(
     glyphs: &[Glyph],
     travel: f64,
     loss: Loss,
+    diversity: f32,
 ) -> Vec<Step> {
     let target: Vec<_> = image.iter().map(|&b| 1. - b as f64 / 255.).collect();
     let mut ink = vec![0.; target.len()];
@@ -83,6 +84,7 @@ pub fn plan(
     let mut x = image.width() as f64 / 2.;
     let mut y = image.height() as f64 / 2.;
     let mut time = 0.;
+    let mut previous = None;
     for step in 0..marks.len() {
         let mut best = f64::NEG_INFINITY;
         let mut chosen = 0;
@@ -90,7 +92,13 @@ pub fn plan(
             let Some(g) = g else { continue };
             let m = marks[j];
             let distance = ((m.x as f64 - x).powi(2) + (m.y as f64 - y).powi(2)).sqrt();
-            let cost = travel * distance;
+            // A repeat costs extra for ranking only. Do not charge the playback clock.
+            let repeat = if Some(m.letter) == previous {
+                15. * f64::from(diversity)
+            } else {
+                0.
+            };
+            let cost = travel * distance + repeat;
             // For a negative gain, do not reward a longer trip.
             let score = g - cost * g.abs() / (1. + cost);
             if score > best {
@@ -99,6 +107,7 @@ pub fn plan(
             }
         }
         let mark = marks[chosen];
+        previous = Some(mark.letter);
         time += 1. + travel * (mark.x as f64 - x).hypot(mark.y as f64 - y);
         x = mark.x as f64;
         y = mark.y as f64;
@@ -150,5 +159,31 @@ impl Objective {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeat_cost_changes_the_order_but_not_the_clock() {
+        let target = GrayImage::from_pixel(120, 40, image::Luma([0]));
+        // Equal masks isolate the repeat cost from differences in ink coverage.
+        let glyphs = std::array::from_fn::<_, 2, _>(|_| crate::layout::atlas(false).remove(0));
+        let marks = [(0, 20), (0, 60), (1, 100)].map(|(letter, x)| Mark {
+            letter,
+            x,
+            y: 20,
+            opacity: 1.,
+        });
+        let path = plan(&target, &marks, &glyphs, 0., Loss::Contrast, 0.2);
+        assert_eq!(
+            path.iter().map(|s| s.time).collect::<Vec<_>>(),
+            [1., 2., 3.]
+        );
+        assert_eq!(
+            path.iter().map(|s| s.mark.letter).collect::<Vec<_>>(),
+            [0, 1, 0]
+        );
     }
 }

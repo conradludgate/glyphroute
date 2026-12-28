@@ -1,4 +1,5 @@
 mod dct;
+mod diversity;
 mod layout;
 mod render;
 mod route;
@@ -33,6 +34,9 @@ struct Args {
     /// Use all visible ASCII characters or just A-Z and a-z.
     #[arg(long, value_enum, default_value_t = layout::Alphabet::Ascii)]
     alphabet: layout::Alphabet,
+    /// Discourage frequent glyphs and local repeats. Zero restores the original fit.
+    #[arg(long, default_value_t = 0.2)]
+    diversity: f32,
     /// Error metric used to order the fitted glyphs.
     #[arg(long, value_enum, default_value_t = route::Loss::Contrast)]
     loss: route::Loss,
@@ -51,6 +55,10 @@ fn main() -> Result<()> {
     ensure!(
         args.travel.is_finite() && (0.0..=1e6).contains(&args.travel),
         "invalid travel cost"
+    );
+    ensure!(
+        (0.0..=10.0).contains(&args.diversity),
+        "diversity must be between 0 and 10"
     );
     let ext = args
         .output
@@ -77,14 +85,27 @@ fn main() -> Result<()> {
     let target = image::DynamicImage::ImageLumaA8(target).into_luma8();
     let mut glyphs = layout::atlas(false);
     glyphs.truncate(args.alphabet.len());
-    let marks = layout::fit(&target, &glyphs, args.seed, args.limit as usize);
+    let marks = layout::fit(
+        &target,
+        &glyphs,
+        args.seed,
+        args.limit as usize,
+        args.diversity,
+    );
     eprintln!(
         "{} glyphs on {} × {} pixels",
         marks.len(),
         target.width(),
         target.height()
     );
-    let path = route::plan(&target, &marks, &glyphs, args.travel, args.loss);
+    let path = route::plan(
+        &target,
+        &marks,
+        &glyphs,
+        args.travel,
+        args.loss,
+        args.diversity,
+    );
     if let Some(file) = args.csv {
         let mut csv = BufWriter::new(File::create_new(file)?);
         writeln!(csv, "letter,x,y,opacity,time")?;
