@@ -1,0 +1,13 @@
+[package]
+name = "glyphroute"
+version = "0.1.0"
+edition = "2024"
+description = "Draw photographs with overlapping letters and animate the path between them"
+repository = "https://github.com/conradludgate/glyphroute"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rand_mt = "5"

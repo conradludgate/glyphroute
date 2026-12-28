@@ -1,2 +1,56 @@
 # glyphroute
-Draw photographs with overlapping letters and animate them with travel-aware routing in Rust.
+
+Draw a photograph by typing one letter at a time. The letters can overlap and vary in opacity. They all use the same size and orientation.
+
+![Chelsea taking shape as 6,400 letters appear](assets/demo.gif)
+
+## Run it
+
+Use stable Rust and Cargo. MP4 output also requires FFmpeg with libx264 on your PATH. The two glyph atlases are embedded in the binary.
+
+```sh
+cargo run --release -- assets/chelsea.png chelsea.mp4
+```
+
+This renders a silent 1280 × 1280 video at 60 fps. The typing gradually speeds up for 34 seconds, then the camera holds on the finished picture for two seconds.
+
+For a still and a machine-readable route, use a PNG output path and pass `--csv`. This works without FFmpeg.
+
+```sh
+cargo run --release -- photo.jpg drawing.png --csv route.csv
+cargo run --release -- photo.jpg short.mp4 --seconds 12 --fps 30 --limit 2000
+cargo run --release -- --help
+```
+
+Inputs can be PNG, JPEG or WebP. Choose fresh output filenames. The CSV records each letter, its centre in layout pixels from the top left, its opacity and its simulated completion time. Stamps may extend past the canvas edge.
+
+| Option | Default | Effect |
+| --- | ---: | --- |
+| `--size` | 320 | Long edge of the fitting canvas. The output is four times larger on both axes. |
+| `--limit` | 12000 | Maximum number of letters. The fitter can stop earlier. |
+| `--seed` | 1234 | Random seed for candidate locations. |
+| `--travel` | 0.01 | Time per layout pixel travelled. Zero chooses the largest immediate improvement. |
+| `--seconds` | 34 | Drawing duration before the hold. |
+| `--fps` | 60 | Video frame rate. |
+
+## How it works
+
+1. **Fit the letters.** Sample twelve locations, favouring pixels that need more ink. Try all 52 letters at each location, then refine the position in steps of 4, 2, 1 and 1 pixels. Given the residual `e` and the extra ink `c` from a full-strength stamp, the optimal opacity is `clamp(dot(e, c) / dot(c, c), 0, 1)`. Divide the reduction in squared error by the square root of the glyph's ink area to temper the preference for wide letters.
+2. **Choose the order.** Start in the centre. Give extra weight to pixels darker than their surroundings, measured with a Gaussian blur of σ = 9 pixels. Rank improvements by error reduction per unit of time. Typing costs one unit and moving 100 pixels costs another at the default speed. Only overlapping strokes need their gains recalculated after a placement.
+3. **Render.** Each mark multiplies the remaining paper brightness by `1 - opacity × coverage`. The factors commute, so the route can change without changing the finished composition. Rust streams greyscale frames to FFmpeg without storing a frame sequence on disk.
+
+The fitter stops after two consecutive blocks of 256 letters each reduce squared error by less than 0.1%, when it runs out of useful candidates, or at the requested limit. The router scans all remaining letters per step, so its selection cost grows quadratically with the number of letters. The seed is repeatable on the same build, but floating-point differences can affect later placements.
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+```
+
+The tests cover fitting a translucent stroke, drawing on a rectangular canvas, changing travel cost without changing the final composition, and blank inputs.
+
+## Assets
+
+The example is a cropped greyscale version of [Chelsea from scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.chelsea). The DejaVu Serif masks use a 12 pt em at 96 dpi and a 4× render scale. Both atlases store uppercase A–Z in the first row and lowercase a–z in the second. See the [font licence](assets/FONT-LICENSE).
