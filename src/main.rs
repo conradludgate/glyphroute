@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
 };
 
-/// Turn a photograph into a drawing made of overlapping letters.
+/// Turn a photograph into a drawing made of overlapping glyphs.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -22,23 +22,26 @@ struct Args {
     /// Long edge in layout pixels. Output is four times larger.
     #[arg(long, default_value_t = 320, value_parser = clap::value_parser!(u32).range(16..=1024))]
     size: u32,
-    /// Maximum number of letters. Fitting may converge earlier.
-    #[arg(long, default_value_t = 12000, value_parser = clap::value_parser!(u32).range(1..=50000))]
+    /// Maximum number of glyphs. Fitting may converge earlier.
+    #[arg(long, default_value_t = 24000, value_parser = clap::value_parser!(u32).range(1..=50000))]
     limit: u32,
     /// Writing time, followed by a two-second hold.
     #[arg(long, default_value_t = 34, value_parser = clap::value_parser!(u32).range(1..=3600))]
     seconds: u32,
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=120))]
     fps: u32,
+    /// Use all visible ASCII characters or just A-Z and a-z.
+    #[arg(long, value_enum, default_value_t = layout::Alphabet::Ascii)]
+    alphabet: layout::Alphabet,
     /// Error metric used to order the fitted glyphs.
-    #[arg(long,value_enum,default_value_t=route::Loss::Contrast)]
+    #[arg(long, value_enum, default_value_t = route::Loss::Contrast)]
     loss: route::Loss,
     /// Travel cost per layout pixel, in units of one keystroke.
     #[arg(long, default_value_t = 0.01)]
     travel: f64,
     #[arg(long, default_value_t = 1234)]
     seed: u32,
-    /// Also save the ordered letters and completion times to a new CSV.
+    /// Also save the ordered glyphs and completion times to a new CSV.
     #[arg(long)]
     csv: Option<PathBuf>,
 }
@@ -72,10 +75,11 @@ fn main() -> Result<()> {
         pixel.0 = [255 - (((255 - y) as u16 * a as u16 + 127) / 255) as u8, 255];
     }
     let target = image::DynamicImage::ImageLumaA8(target).into_luma8();
-    let glyphs = layout::atlas(false);
+    let mut glyphs = layout::atlas(false);
+    glyphs.truncate(args.alphabet.len());
     let marks = layout::fit(&target, &glyphs, args.seed, args.limit as usize);
     eprintln!(
-        "{} letters on {} × {} pixels",
+        "{} glyphs on {} × {} pixels",
         marks.len(),
         target.width(),
         target.height()
@@ -89,7 +93,7 @@ fn main() -> Result<()> {
             writeln!(
                 csv,
                 "{},{},{},{},{}",
-                layout::LETTERS[m.letter] as char,
+                csv_glyph(layout::GLYPHS[m.letter]),
                 m.x,
                 m.y,
                 m.opacity,
@@ -113,4 +117,25 @@ fn main() -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+// An ASCII glyph is one byte. Only comma and double quote need CSV quoting.
+fn csv_glyph(glyph: u8) -> String {
+    match glyph {
+        b',' => "\",\"".into(),
+        b'"' => "\"\"\"\"".into(),
+        other => (other as char).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_is_one_csv_field() {
+        assert_eq!(csv_glyph(b','), "\",\"");
+        assert_eq!(csv_glyph(b'"'), "\"\"\"\"");
+        assert_eq!(csv_glyph(b'@'), "@");
+    }
 }

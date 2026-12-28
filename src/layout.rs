@@ -1,7 +1,23 @@
 use image::GrayImage;
 use rand_mt::Mt;
 
-pub const LETTERS: &[u8; 52] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+// The letter-only atlas is the first two rows of the ASCII atlas.
+pub const GLYPHS: &[u8; 94] = br##"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"##;
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Alphabet {
+    Ascii,
+    Letters,
+}
+
+impl Alphabet {
+    pub fn len(self) -> usize {
+        match self {
+            Self::Ascii => GLYPHS.len(),
+            Self::Letters => 52,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mark {
@@ -25,8 +41,8 @@ pub fn atlas(large: bool) -> Vec<Glyph> {
     let sheet = image::load_from_memory(bytes)
         .expect("embedded atlas")
         .into_luma8();
-    let side = sheet.height() / 2;
-    (0..LETTERS.len() as u32)
+    let side = sheet.width() / 26;
+    (0..GLYPHS.len() as u32)
         .map(|k| {
             let mut pixels = Vec::new();
             let mut area = 0.0_f32;
@@ -217,5 +233,28 @@ mod tests {
         };
         assert_eq!((m.x, m.y), (0, 7));
         assert!((m.opacity - 2. / 3.).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn both_atlases_cover_visible_ascii() {
+    let mut characters = *GLYPHS;
+    characters.sort_unstable();
+    assert!(characters.into_iter().eq(b'!'..=b'~'));
+    assert!(
+        GLYPHS[..Alphabet::Letters.len()]
+            .iter()
+            .copied()
+            .eq((b'A'..=b'Z').chain(b'a'..=b'z'))
+    );
+    for large in [false, true] {
+        for (glyph, &character) in atlas(large).iter().zip(GLYPHS) {
+            assert!(
+                !glyph.pixels.is_empty() && glyph.norm.is_finite(),
+                "empty glyph {}",
+                character as char
+            );
+        }
     }
 }
