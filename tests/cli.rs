@@ -5,12 +5,13 @@ use std::{fs, process::Command};
 fn a_route_can_change_without_changing_the_picture() {
     let dir = std::env::temp_dir().join(format!("glyphroute-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let run = |name: &str, travel: &str| {
+    let run = |name: &str, travel: &str, loss: &str| {
         let image = dir.join(format!("{name}.png"));
         let csv = dir.join(format!("{name}.csv"));
         let status = Command::new(env!("CARGO_BIN_EXE_glyphroute"))
             .arg(dir.join("input.png"))
             .arg(&image)
+            .args(["--loss", loss])
             .args(["--size", "80", "--limit", "48", "--travel", travel, "--csv"])
             .arg(&csv)
             .status()
@@ -36,8 +37,8 @@ fn a_route_can_change_without_changing_the_picture() {
     })
     .save(dir.join("input.png"))
     .unwrap();
-    let (a, mut first) = run("plain", "0");
-    let (b, mut second) = run("travel", "0.1");
+    let (a, mut first) = run("plain", "0", "contrast");
+    let (b, mut second) = run("travel", "0.1", "contrast");
     assert_eq!(a.dimensions(), (320, 192));
     assert_eq!(first.len(), 48);
     assert_ne!(first, second);
@@ -45,10 +46,14 @@ fn a_route_can_change_without_changing_the_picture() {
     second.sort();
     assert_eq!(first, second);
     assert!(a.iter().zip(b.iter()).all(|(x, y)| x.abs_diff(*y) <= 1));
+    let (c, mut dct) = run("dct", "0.1", "dct");
+    dct.sort();
+    assert_eq!(dct, first);
+    assert!(a.iter().zip(c.iter()).all(|(x, y)| x.abs_diff(*y) <= 1));
     GrayImage::from_pixel(80, 48, Luma([255]))
         .save(dir.join("input.png"))
         .unwrap();
-    let (blank, marks) = run("blank", "0.01");
+    let (blank, marks) = run("blank", "0.01", "dct");
     assert!(marks.is_empty());
     assert!(blank.iter().all(|&v| v == 255));
     fs::remove_dir_all(dir).unwrap();

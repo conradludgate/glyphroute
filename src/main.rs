@@ -1,3 +1,4 @@
+mod dct;
 mod layout;
 mod render;
 mod route;
@@ -29,6 +30,9 @@ struct Args {
     seconds: u32,
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=120))]
     fps: u32,
+    /// Error metric used to order the fitted glyphs.
+    #[arg(long,value_enum,default_value_t=route::Loss::Contrast)]
+    loss: route::Loss,
     /// Travel cost per layout pixel, in units of one keystroke.
     #[arg(long, default_value_t = 0.01)]
     travel: f64,
@@ -76,7 +80,7 @@ fn main() -> Result<()> {
         target.width(),
         target.height()
     );
-    let path = route::plan(&target, &marks, &glyphs, args.travel);
+    let path = route::plan(&target, &marks, &glyphs, args.travel, args.loss);
     if let Some(file) = args.csv {
         let mut csv = BufWriter::new(File::create_new(file)?);
         writeln!(csv, "letter,x,y,opacity,time")?;

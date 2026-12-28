@@ -1,6 +1,12 @@
 use crate::layout::{Glyph, Mark};
 use image::GrayImage;
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Loss {
+    Contrast,
+    Dct,
+}
+
 pub struct Step {
     pub mark: Mark,
     pub time: f64,
@@ -32,34 +38,46 @@ fn weights(ink: &[f64], width: usize) -> Vec<f64> {
         .collect()
 }
 
-pub fn plan(image: &GrayImage, marks: &[Mark], glyphs: &[Glyph], travel: f64) -> Vec<Step> {
+pub fn plan(
+    image: &GrayImage,
+    marks: &[Mark],
+    glyphs: &[Glyph],
+    travel: f64,
+    loss: Loss,
+) -> Vec<Step> {
     let target: Vec<_> = image.iter().map(|&b| 1. - b as f64 / 255.).collect();
-    let weight = weights(&target, image.width() as usize);
     let mut ink = vec![0.; target.len()];
-    let mut touching = vec![Vec::new(); target.len()];
     let stamps: Vec<Vec<_>> = marks
         .iter()
-        .enumerate()
-        .map(|(j, m)| {
+        .map(|m| {
             glyphs[m.letter]
                 .stamp(m.x, m.y, image.dimensions())
-                .map(|(i, a)| {
-                    touching[i].push(j);
-                    (i, a as f64 / 255. * m.opacity)
-                })
+                .map(|(i, a)| (i, a as f64 / 255. * m.opacity))
                 .collect()
         })
         .collect();
-    let gain = |j: usize, ink: &[f64]| -> f64 {
-        stamps[j]
-            .iter()
-            .map(|&(i, a)| {
-                let c = (1. - ink[i]) * a;
-                weight[i] * c * (2. * (target[i] - ink[i]) - c)
-            })
-            .sum()
+    let width = image.width() as usize;
+    let mut objective = match loss {
+        Loss::Contrast => {
+            let mut touching = vec![Vec::new(); target.len()];
+            for (j, stamp) in stamps.iter().enumerate() {
+                for &(i, _) in stamp {
+                    touching[i].push(j)
+                }
+            }
+            Objective::Contrast {
+                weight: weights(&target, width),
+                target,
+                touching,
+            }
+        }
+        Loss::Dct => Objective::Dct(crate::dct::Dct::new(&target, width, &stamps)),
     };
-    let mut gains: Vec<_> = (0..marks.len()).map(|j| Some(gain(j, &ink))).collect();
+    let mut dirty = Vec::new();
+    let mut gains: Vec<_> = stamps
+        .iter()
+        .map(|s| Some(objective.gain(s, &ink)))
+        .collect();
     let mut updated = vec![usize::MAX; marks.len()];
     let mut path = Vec::with_capacity(marks.len());
     let mut x = image.width() as f64 / 2.;
@@ -86,18 +104,51 @@ pub fn plan(image: &GrayImage, marks: &[Mark], glyphs: &[Glyph], travel: f64) ->
         y = mark.y as f64;
         path.push(Step { mark, time });
         gains[chosen] = None;
+        dirty.clear();
+        objective.commit(&stamps[chosen], &ink, &mut dirty);
         for &(i, a) in &stamps[chosen] {
             ink[i] += (1. - ink[i]) * a
         }
-        // Only intersections with the new stroke can invalidate a gain.
-        for &(i, _) in &stamps[chosen] {
-            for &j in &touching[i] {
-                if gains[j].is_some() && updated[j] != step {
-                    gains[j] = Some(gain(j, &ink));
-                    updated[j] = step;
-                }
+        for &j in &dirty {
+            if gains[j].is_some() && updated[j] != step {
+                gains[j] = Some(objective.gain(&stamps[j], &ink));
+                updated[j] = step;
             }
         }
     }
     path
+}
+
+enum Objective {
+    Contrast {
+        weight: Vec<f64>,
+        target: Vec<f64>,
+        touching: Vec<Vec<usize>>,
+    },
+    Dct(crate::dct::Dct),
+}
+impl Objective {
+    fn gain(&self, stamp: &[(usize, f64)], ink: &[f64]) -> f64 {
+        match self {
+            Self::Dct(d) => d.gain(stamp, ink),
+            Self::Contrast { weight, target, .. } => stamp
+                .iter()
+                .map(|&(i, a)| {
+                    let c = (1. - ink[i]) * a;
+                    weight[i] * c * (2. * (target[i] - ink[i]) - c)
+                })
+                .sum(),
+        }
+    }
+    // DCT coefficients couple even disjoint strokes in the same tile.
+    fn commit(&mut self, stamp: &[(usize, f64)], ink: &[f64], dirty: &mut Vec<usize>) {
+        match self {
+            Self::Dct(d) => d.commit(stamp, ink, dirty),
+            Self::Contrast { touching, .. } => {
+                for &(i, _) in stamp {
+                    dirty.extend_from_slice(&touching[i])
+                }
+            }
+        }
+    }
 }

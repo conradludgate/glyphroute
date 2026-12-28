@@ -29,6 +29,7 @@ Inputs can be PNG, JPEG or WebP. Choose fresh output filenames. The CSV records 
 | `--size` | 320 | Long edge of the fitting canvas. The output is four times larger on both axes. |
 | `--limit` | 12000 | Maximum number of letters. The fitter can stop earlier. |
 | `--seed` | 1234 | Random seed for candidate locations. |
+| `--loss` | contrast | Routing objective, either `contrast` or `dct`. |
 | `--travel` | 0.01 | Time per layout pixel travelled. Zero chooses the largest immediate improvement. |
 | `--seconds` | 34 | Drawing duration before the hold. |
 | `--fps` | 60 | Video frame rate. |
@@ -36,10 +37,22 @@ Inputs can be PNG, JPEG or WebP. Choose fresh output filenames. The CSV records 
 ## How it works
 
 1. **Fit the letters.** Sample twelve locations, favouring pixels that need more ink. Try all 52 letters at each location, then refine the position in steps of 4, 2, 1 and 1 pixels. Given the residual `e` and the extra ink `c` from a full-strength stamp, the optimal opacity is `clamp(dot(e, c) / dot(c, c), 0, 1)`. Divide the reduction in squared error by the square root of the glyph's ink area to temper the preference for wide letters.
-2. **Choose the order.** Start in the centre. Give extra weight to pixels darker than their surroundings, measured with a Gaussian blur of σ = 9 pixels. Rank improvements by error reduction per unit of time. Typing costs one unit and moving 100 pixels costs another at the default speed. Only overlapping strokes need their gains recalculated after a placement.
+2. **Choose the order.** Start in the centre. Give extra weight to pixels darker than their surroundings, measured with a Gaussian blur of σ = 9 pixels. Rank improvements by error reduction per unit of time. Typing costs one unit and moving 100 pixels costs another at the default speed. With the default contrast loss, only overlapping strokes need their gains recalculated after a placement.
 3. **Render.** Each mark multiplies the remaining paper brightness by `1 - opacity × coverage`. The factors commute, so the route can change without changing the finished composition. Rust streams greyscale frames to FFmpeg without storing a frame sequence on disk.
 
 The fitter stops after two consecutive blocks of 256 letters each reduce squared error by less than 0.1%, when it runs out of useful candidates, or at the requested limit. The router scans all remaining letters per step, so its selection cost grows quadratically with the number of letters. The seed is repeatable on the same build, but floating-point differences can affect later placements.
+
+## Prioritising shape with the DCT
+
+```sh
+cargo run --release -- assets/chelsea.png shape.mp4 --loss dct
+```
+
+The layout and travel costs stay fixed. The DCT option changes which strokes come first. It divides the residual into 32 × 32 pixel tiles, keeps the lowest 6 × 6 orthonormal DCT-II coefficients per tile, and scores the drop in weighted squared error per unit of travel and typing time. Short edge tiles use their actual dimensions.
+
+An unweighted, complete transform would preserve pixel squared error. Here the mean brightness (DC) receives weight 0.08. The other retained modes use `exp(-32 ((u/w)² + (v/h)²))` for frequency indices u, v and tile dimensions w, h. This favours shapes over solid fills and fine letter texture. These weights are experimental. Tile boundaries can affect the route.
+
+For each proposed mark, only the ink visible after overlap is transformed. The router caches the weighted residual coefficients and subtracts the chosen contribution. Every remaining mark in the affected tiles is rescored, even if its strokes do not overlap. This costs more CPU than the contrast route.
 
 ## Development
 
